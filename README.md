@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/MattFor/download-favourite-discord-gifs/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/download-favourite-discord-gifs/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/MattFor/download-favourite-discord-gifs)](https://github.com/MattFor/download-favourite-discord-gifs/releases)
+[![Release](https://img.shields.io/github/v/release/MattFor/download-favourite-discord-gifs)](https://github.com/MattFor/download-favourite-discord-gifs/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A single Python script that downloads your exported Discord favourite GIFs.
