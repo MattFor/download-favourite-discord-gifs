@@ -6,6 +6,8 @@
 
 A single Python script that downloads your exported Discord favourite GIFs.
 
+![Two runs on a sample export of three public files: the first downloads two GIFs and converts an MP4 to GIF, the second skips all three. Below, a frame of each saved GIF](docs/images/run.png)
+
 ## Features
 
 - Reads the Discord favourites export JSON.
@@ -52,7 +54,7 @@ https://gist.github.com/Davr1/af6a5806a3bf4b5b7dc18829029b42c2
 ### Options
 
 | Option              | Default | What it does                                                    |
-| ------------------- | ------- | --------------------------------------------------------------- |
+|---------------------|---------|-----------------------------------------------------------------|
 | `-o`, `--out DIR`   | `gifs`  | Where to save the files                                         |
 | `-j`, `--workers N` | `8`     | How many downloads to run in parallel                           |
 | `--timeout SECONDS` | `60`    | Per-request timeout                                             |
