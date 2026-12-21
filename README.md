@@ -1,7 +1,6 @@
 # Download Favourite Discord GIFs
 
 [![CI](https://github.com/MattFor/download-favourite-discord-gifs/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/download-favourite-discord-gifs/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/MattFor/download-favourite-discord-gifs)](https://github.com/MattFor/download-favourite-discord-gifs/releases)
 [![Release](https://img.shields.io/github/v/release/MattFor/download-favourite-discord-gifs)](https://github.com/MattFor/download-favourite-discord-gifs/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -79,6 +78,10 @@ python download_gifs.py --normalize-only
 
 This renames files that carry the wrong extension, converts leftover videos to GIF, and clears out interrupted
 downloads. It runs automatically after every download unless `--no-normalize` is passed.
+
+After a download it touches only the files of that export, so other files in the folder stay as they are.
+`--normalize-only` has no export to compare with. It goes by the name and touches every file that starts with six digits
+and an underscore, as in `000123_name.gif`.
 
 ### Example output
 

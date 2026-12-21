@@ -34,6 +34,9 @@ MEDIA_EXTS = (
 
 VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv")
 
+# How stem_for starts a name: the order in six places
+OWN_NAME = re.compile(r"[-\d]\d{5}_")
+
 # Magic-byte signatures
 SIGNATURES: tuple[tuple[bytes, int, str], ...] = (
 	(b"GIF87a", 0, ".gif"),
@@ -291,9 +294,25 @@ def process_entry(
 		staging.unlink(missing_ok=True)
 
 
-def normalize_dir(out_dir: Path, stats: Stats, args: argparse.Namespace, ffmpeg_ok: bool) -> None:
+def key_of(name: str) -> str:
+	"""The stem a file was saved under, also for what an interrupted run left behind."""
+	for suffix in (".part", ".palette.png", ".download"):
+		name = name.removesuffix(suffix)
+	return strip_media_ext(name)
+
+
+def normalize_dir(
+	out_dir: Path,
+	stats: Stats,
+	args: argparse.Namespace,
+	ffmpeg_ok: bool,
+	own: set[str] | None = None,
+) -> None:
+	"""Tidy up the script's own files: the keys in own, or without them every name OWN_NAME fits."""
 	for path in sorted(out_dir.iterdir()):
-		if not path.is_file():
+		key = key_of(path.name)
+
+		if not path.is_file() or not (OWN_NAME.match(key) if own is None else key in own):
 			continue
 
 		if path.name.endswith((".part", ".download", ".palette.png")):
@@ -305,8 +324,6 @@ def normalize_dir(out_dir: Path, stats: Stats, args: argparse.Namespace, ffmpeg_
 		if real_ext is None:
 			log(f"Not a media file: {path.name}", err=True)
 			continue
-
-		key = strip_media_ext(path.name)
 
 		if real_ext in VIDEO_EXTS and args.convert and ffmpeg_ok:
 			target = out_dir / f"{key}.gif"
@@ -503,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
 		log("No usable entries in the JSON file.", err=True)
 		return 1
 
+	own = {strip_media_ext(stem) for _, _, stem in entries}
+
 	if args.limit:
 		entries = entries[: args.limit]
 
@@ -550,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
 
 	if args.normalize:
 		log("\nTidying up file names...")
-		normalize_dir(out_dir, stats, args, ffmpeg_ok)
+		normalize_dir(out_dir, stats, args, ffmpeg_ok, own)
 
 	attempted = len(pending)
 	dead_pct = (stats.dead / attempted * 100) if attempted else 0.0
