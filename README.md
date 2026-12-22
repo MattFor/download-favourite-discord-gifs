@@ -6,7 +6,7 @@
 
 A single Python script that downloads your exported Discord favourite GIFs.
 
-![Two runs on a sample export of three public files: the first downloads two GIFs and converts an MP4 to GIF, the second skips all three. Below, a frame of each saved GIF](docs/images/run.png)
+![A first run that saves five sample clips, the saved GIFs playing in gifs/, a later run that fetches only the new one, and --normalize-only giving files in an old folder the right type](docs/images/showcase.gif)
 
 ## Features
 
