@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 23:20 CET 26-12-2026
 
 ### Added
 
@@ -30,5 +30,6 @@
 
 <!-- TODO(user): list the changes; the v1.1.0 tag has no release notes. -->
 
+[1.2.0]: https://github.com/MattFor/download-favourite-discord-gifs/releases/tag/v1.2.0
 [1.1.1]: https://github.com/MattFor/download-favourite-discord-gifs/releases/tag/v1.1.1
 [1.1.0]: https://github.com/MattFor/download-favourite-discord-gifs/releases/tag/v1.1.0

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "download-favourite-discord-gifs"
-version = "1.1.1"
+version = "1.2.0"
 description = "Downloads the favourite GIFs of a Discord account from an exported list."
 readme = "README.md"
 requires-python = ">=3.10"
