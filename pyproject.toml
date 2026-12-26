@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "download-favourite-discord-gifs"
+version = "1.1.1"
+description = "Downloads the favourite GIFs of a Discord account from an exported list."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "MattFor", email = "mattfor@relaxy.xyz" }]
+dependencies = ["requests>=2.28"]
+
+[project.scripts]
+discord-gifs = "download_gifs:main"
+
+[project.urls]
+Repository = "https://github.com/MattFor/download-favourite-discord-gifs"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["download_gifs.py"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["download_gifs.py", "test_download_gifs.py", "README.md", "LICENSE"]

@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The release workflow runs this first, so nothing untested is published
   lint:
     name: Lint and tests
     runs-on: ubuntu-24.04
@@ -26,7 +27,7 @@ jobs:
           python-version: '3.14'
 
       - name: Install tooling
-        run: python -m pip install ruff==0.16.5 basedpyright==1.40.2 pytest -r requirements.txt
+        run: python -m pip install ruff==0.16.5 basedpyright==1.40.2 pytest .
 
       - name: Ruff
         run: |
@@ -41,3 +42,30 @@ jobs:
 
       - name: Tests
         run: python -m pytest
+
+  package:
+    name: Build and smoke-test the package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
+
+      - name: Build
+        run: uv build
+
+      - name: Check metadata
+        run: uvx twine check --strict dist/*
+
+      - name: Run the installed command on the oldest and newest Python
+        run: |
+          for python in 3.10 3.14; do
+            uv run --isolated --no-project --python "$python" --with dist/*.whl discord-gifs --help > /dev/null
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/*

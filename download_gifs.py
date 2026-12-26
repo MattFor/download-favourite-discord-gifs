@@ -7,13 +7,16 @@ import sys
 import json
 import time
 import shutil
+import logging
 import argparse
 import subprocess
 import concurrent.futures as futures
 
+from collections.abc import Callable
+from dataclasses import dataclass, fields
 from pathlib import Path
-from threading import Lock
-from urllib.parse import urlparse
+from threading import Event as Flag, Lock
+from urllib.parse import parse_qs, urlparse
 
 import requests
 import requests.adapters
@@ -53,16 +56,55 @@ DEAD_STATUS = frozenset({400, 401, 403, 404, 410, 451})
 
 RETRY_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
-print_lock = Lock()
+# Silent for a program that imports this file, main() prints it
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
 
 
 def log(message: str, *, err: bool = False) -> None:
-	with print_lock:
-		print(message, file=sys.stderr if err else sys.stdout, flush=True)
+	logger.log(logging.ERROR if err else logging.INFO, message)
+
+
+@dataclass(frozen=True)
+class Options:
+	workers: int = 8
+	timeout: int = 60
+	retries: int = 2
+	fps: int = 15
+	width: int = 0
+	convert: bool = True
+	normalize: bool = True
+	limit: int = 0
+	force: bool = False
+
+
+@dataclass(frozen=True)
+class Event:
+	"""The end of one entry. status is saved, expired, dead or failed."""
+
+	index: int
+	total: int
+	source: str
+	status: str
+	path: Path | None = None
+	detail: str = ""
 
 
 class DeadLink(Exception):
 	"""The source is permanently unavailable."""
+
+
+def is_expired(url: str) -> bool:
+	"""Discord signs the links to its attachments: ex is the end of their life, in hex seconds."""
+	parts = urlparse(url)
+
+	if not (parts.hostname or "").endswith((".discordapp.com", ".discordapp.net")):
+		return False
+
+	try:
+		return int(parse_qs(parts.query).get("ex", [""])[0], 16) < time.time()
+	except ValueError:
+		return False
 
 
 def safe_name(text: str, max_len: int = 80) -> str:
@@ -231,6 +273,7 @@ class Stats:
 		self.downloaded = 0
 		self.converted = 0
 		self.skipped = 0
+		self.expired = 0
 		self.dead = 0
 		self.failed = 0
 		self.renamed = 0
@@ -247,12 +290,16 @@ def process_entry(
 	stem: str,
 	out_dir: Path,
 	stats: Stats,
-	args: argparse.Namespace,
+	args: Options,
 	ffmpeg_ok: bool,
 	index: int,
 	total: int,
-) -> None:
+) -> Event:
 	staging = out_dir / f"{stem}.download"
+
+	if is_expired(src):
+		stats.bump("expired")
+		return Event(index, total, src, "expired")
 
 	try:
 		log(f"[{index}/{total}] {src}")
@@ -280,16 +327,20 @@ def process_entry(
 
 		stats.bump("downloaded")
 		log(f"    saved {final_path.name}")
+		return Event(index, total, src, "saved", final_path)
 
 	except DeadLink as e:
 		stats.bump("dead")
 		log(f"    dead link: {src} ({e})", err=True)
+		return Event(index, total, src, "dead", detail=str(e))
 	except requests.RequestException as e:
 		stats.bump("failed")
 		log(f"    network failure: {src} ({e})", err=True)
+		return Event(index, total, src, "failed", detail=str(e))
 	except Exception as e:
 		stats.bump("failed")
 		log(f"    failed: {src} ({e})", err=True)
+		return Event(index, total, src, "failed", detail=str(e))
 	finally:
 		staging.unlink(missing_ok=True)
 
@@ -304,7 +355,7 @@ def key_of(name: str) -> str:
 def normalize_dir(
 	out_dir: Path,
 	stats: Stats,
-	args: argparse.Namespace,
+	args: Options,
 	ffmpeg_ok: bool,
 	own: set[str] | None = None,
 ) -> None:
@@ -412,6 +463,71 @@ def existing_keys(out_dir: Path) -> set[str]:
 	}
 
 
+def download(
+	json_path: Path,
+	out_dir: Path,
+	options: Options | None = None,
+	on_event: Callable[[Event], None] | None = None,
+	stop: Flag | None = None,
+) -> Stats:
+	"""Save the GIFs of an export. A bad export raises ValueError.
+
+	on_event gets the end of each entry, from a worker thread. After stop is set, no new entry starts.
+	"""
+	options = options or Options()
+	entries = load_entries(json_path)
+
+	if not entries:
+		raise ValueError("no usable entries")
+
+	out_dir.mkdir(parents=True, exist_ok=True)
+	stats = Stats()
+	stop = stop or Flag()
+	ffmpeg_ok = have_ffmpeg()
+	own = {strip_media_ext(stem) for _, _, stem in entries}
+
+	if options.convert and not ffmpeg_ok:
+		log("ffmpeg was not found, video sources will be kept in their original format.", err=True)
+
+	if options.limit:
+		entries = entries[: options.limit]
+
+	have = set() if options.force else existing_keys(out_dir)
+	pending = [e for e in entries if e[2] not in have]
+	stats.skipped = len(entries) - len(pending)
+	total = len(pending)
+
+	log(f"{len(entries)} entries, {stats.skipped} already downloaded, {total} to fetch.\n")
+
+	def run(session: requests.Session, index: int, page_url: str, src: str, stem: str) -> None:
+		if stop.is_set():
+			return
+
+		event = process_entry(session, page_url, src, stem, out_dir, stats, options, ffmpeg_ok, index, total)
+
+		if on_event:
+			on_event(event)
+
+	with requests.Session() as session, futures.ThreadPoolExecutor(options.workers) as pool:
+		adapter = requests.adapters.HTTPAdapter(pool_connections=options.workers, pool_maxsize=options.workers)
+		session.mount("https://", adapter)
+		# noinspection HttpUrlsUsage
+		session.mount("http://", adapter)
+
+		try:
+			for job in futures.as_completed([pool.submit(run, session, i, *e) for i, e in enumerate(pending, start=1)]):
+				job.result()
+		except BaseException:
+			stop.set()
+			raise
+
+	if options.normalize and not stop.is_set():
+		log("\nTidying up file names...")
+		normalize_dir(out_dir, stats, options, ffmpeg_ok, own)
+
+	return stats
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser = argparse.ArgumentParser(
 		description="Download Discord favorite GIFs from an exported JSON file.",
@@ -486,21 +602,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
 	args = parse_args(argv)
-
+	options = Options(**{f.name: getattr(args, f.name) for f in fields(Options)})
 	out_dir = Path(args.out).expanduser().resolve()
-	out_dir.mkdir(parents=True, exist_ok=True)
 
-	stats = Stats()
-	ffmpeg_ok = have_ffmpeg()
-
-	if args.convert and not ffmpeg_ok:
-		log(
-			"ffmpeg was not found, video sources will be kept in their original format.",
-			err=True,
-		)
+	out, err = logging.StreamHandler(sys.stdout), logging.StreamHandler(sys.stderr)
+	out.addFilter(lambda record: record.levelno < logging.ERROR)
+	err.setLevel(logging.ERROR)
+	logger.handlers = [out, err]
+	logger.setLevel(logging.INFO)
 
 	if args.normalize_only:
-		normalize_dir(out_dir, stats, args, ffmpeg_ok)
+		out_dir.mkdir(parents=True, exist_ok=True)
+		stats = Stats()
+		normalize_dir(out_dir, stats, options, have_ffmpeg())
 		log(f"\nRenamed {stats.renamed} file(s), converted {stats.converted}.")
 		return 0
 
@@ -511,77 +625,29 @@ def main(argv: list[str] | None = None) -> int:
 		return 1
 
 	try:
-		entries = load_entries(json_path)
-	except (ValueError, json.JSONDecodeError) as e:
+		stats = download(json_path, out_dir, options)
+	except ValueError as e:
 		log(f"Could not read {json_path}: {e}", err=True)
 		return 1
+	except KeyboardInterrupt:
+		log("\nInterrupted, partial files cleaned up on the next run.", err=True)
+		return 130
 
-	if not entries:
-		log("No usable entries in the JSON file.", err=True)
-		return 1
-
-	own = {strip_media_ext(stem) for _, _, stem in entries}
-
-	if args.limit:
-		entries = entries[: args.limit]
-
-	have = set() if args.force else existing_keys(out_dir)
-	pending = [e for e in entries if e[2] not in have]
-	stats.skipped = len(entries) - len(pending)
-
-	log(f"{len(entries)} entries, {stats.skipped} already downloaded, {len(pending)} to fetch.\n")
-
-	if pending:
-		session = requests.Session()
-		adapter = requests.adapters.HTTPAdapter(pool_connections=args.workers, pool_maxsize=args.workers)
-		session.mount("https://", adapter)
-		# noinspection HttpUrlsUsage
-		session.mount("http://", adapter)
-
-		total = len(pending)
-
-		try:
-			with futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-				jobs = [
-					pool.submit(
-						process_entry,
-						session,
-						page_url,
-						src,
-						stem,
-						out_dir,
-						stats,
-						args,
-						ffmpeg_ok,
-						i,
-						total,
-					)
-					for i, (page_url, src, stem) in enumerate(pending, start=1)
-				]
-
-				for job in futures.as_completed(jobs):
-					job.result()
-		except KeyboardInterrupt:
-			log("\nInterrupted, partial files cleaned up on the next run.", err=True)
-			return 130
-		finally:
-			session.close()
-
-	if args.normalize:
-		log("\nTidying up file names...")
-		normalize_dir(out_dir, stats, args, ffmpeg_ok, own)
-
-	attempted = len(pending)
+	attempted = stats.downloaded + stats.dead + stats.failed
 	dead_pct = (stats.dead / attempted * 100) if attempted else 0.0
 
 	log("\nDone.\n")
-	log(f"Total entries:     {len(entries)}")
+	log(f"Total entries:     {attempted + stats.expired + stats.skipped}")
 	log(f"Skipped existing:  {stats.skipped}")
 	log(f"Downloaded:        {stats.downloaded}")
 	log(f"Converted to GIF:  {stats.converted}")
 	log(f"Renamed:           {stats.renamed}")
 	log(f"Dead links:        {stats.dead} ({dead_pct:.2f}% of attempted)")
 	log(f"Other failures:    {stats.failed}")
+
+	if stats.expired:
+		log(f"Expired links:     {stats.expired}")
+		log("\nDiscord's own links work for about a day. Make a new export and run it again to get the expired ones.")
 
 	return 0
 
