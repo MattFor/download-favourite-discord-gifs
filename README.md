@@ -55,4 +55,4 @@ Bug reports and pull requests are welcome in the
 
 MIT, see [LICENSE](LICENSE). By [MattFor](https://github.com/MattFor).
 
-The clips in the picture are in the public domain or CC0, from Wikimedia Commons and MDN.
+The clips in the picture are in the public domain or CC0, from [Wikimedia Commons](https://commons.wikimedia.org) and [MDN](https://developer.mozilla.org).
